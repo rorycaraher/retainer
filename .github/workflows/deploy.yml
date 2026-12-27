@@ -9,9 +9,18 @@ on:
       - 'docker-compose.yml'
       - '.github/workflows/deploy.yml'
 
+# The deploy only uses SSH, never the GitHub API.
+permissions: {}
+
+# One deploy at a time; let a running deploy finish rather than cancel it.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Configure SSH
         env:
@@ -28,10 +37,15 @@ jobs:
           SSH_HOST: ${{ secrets.VPS_HOST }}
           SSH_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh -i ~/.ssh/deploy_key "$SSH_USER@$SSH_HOST" '
+          ssh -i ~/.ssh/deploy_key "$SSH_USER@$SSH_HOST" "DEPLOY_SHA=$GITHUB_SHA;"'
             set -e
             cd ~/retainer
-            git pull --ff-only
+            git fetch origin main
+            git merge --ff-only "$DEPLOY_SHA"
+            if [ "$(git rev-parse HEAD)" != "$DEPLOY_SHA" ]; then
+              echo "Server is already ahead of $DEPLOY_SHA, not deploying"
+              exit 1
+            fi
             docker compose build
             docker compose up -d
             docker image prune -f
